@@ -1,9 +1,9 @@
-// Windows stable x64. URLs for package bytes are obtained only when needed.
+// Microsoft Store packages are resolved to expiring download URLs only when needed.
 import { resolveStoreUrl } from './store-delivery.mjs';
 
 const releaseURL = 'https://persistent.oaistatic.com/codex-app-prod/windows-store-update.json';
 const catalogURL = 'https://displaycatalog.mp.microsoft.com/v7.0/products';
-const msixName = /^OpenAI\.Codex_(\d{1,5}\.\d{1,5}\.\d{1,5}\.\d{1,5})_x64__2p2nqsd0c76g0$/;
+const msixName = /^OpenAI\.Codex_(\d{1,5}\.\d{1,5}\.\d{1,5}\.\d{1,5})_(x64|arm64)__2p2nqsd0c76g0$/;
 const categoryIdFormat = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const maxPackageSize = 1200 * 1024 * 1024;
 
@@ -36,7 +36,7 @@ function compareVersions(left, right) {
   return 0;
 }
 
-export function selectCatalogPackage(catalog, productId) {
+export function selectCatalogPackage(catalog, productId, architecture = 'x64', requiredVersion) {
   let best;
   for (const product of catalog.Products ?? []) {
     if (product.ProductId !== productId) continue;
@@ -46,11 +46,13 @@ export function selectCatalogPackage(catalog, productId) {
       if (!categoryIdFormat.test(categoryId || '')) continue;
       for (const pkg of properties.Packages ?? []) {
         const name = pkg.PackageFullName;
-        const version = msixName.exec(name)?.[1];
-        if (!version || pkg.PackageFormat?.toLowerCase() !== 'msix') continue;
+        const identity = msixName.exec(name);
+        if (!identity || identity[2] !== architecture || pkg.PackageFormat?.toLowerCase() !== 'msix') continue;
+        const version = identity[1];
+        if (requiredVersion && version !== requiredVersion) continue;
         const size = pkg.MaxDownloadSizeInBytes;
         if (!Number.isSafeInteger(size) || size < 1 || size > maxPackageSize) {
-          throw new Error('Microsoft catalog: invalid x64 installer size');
+          throw new Error(`Microsoft catalog: invalid ${architecture} installer size`);
         }
         const hash = pkg.Hash ?? '';
         const decoded = Buffer.from(hash, 'base64');
@@ -60,19 +62,19 @@ export function selectCatalogPackage(catalog, productId) {
         }
         const sha256 = decoded.toString('hex');
         if (best?.version === version && (best.size !== size || best.sha256 !== sha256)) {
-          throw new Error('Microsoft catalog: conflicting records for the same x64 package');
+          throw new Error(`Microsoft catalog: conflicting records for the same ${architecture} package`);
         }
         if (!best || compareVersions(version, best.version) > 0) {
-          best = { version, architecture: 'x64', size, sha256, packageFullName: name, categoryId };
+          best = { version, architecture, size, sha256, packageFullName: name, categoryId };
         }
       }
     }
   }
-  if (!best) throw new Error('Microsoft catalog: official Codex x64 MSIX not found');
+  if (!best) throw new Error(`Microsoft catalog: official Codex ${architecture} MSIX not found`);
   return best;
 }
 
-export async function discoverPackage() {
+async function loadCatalog() {
   const release = await readJSON(releaseURL, 'OpenAI version manifest');
   if (release.schemaVersion !== 1 || release.packageIdentity !== 'OpenAI.Codex' ||
       !/^[a-z\d]{12}$/i.test(release.storeProductId ?? '')) {
@@ -82,11 +84,30 @@ export async function discoverPackage() {
   url.search = new URLSearchParams({
     bigIds: release.storeProductId, market: 'US', languages: 'en-US,neutral',
   }).toString();
-  return selectCatalogPackage(await readJSON(url, 'Microsoft product catalog'), release.storeProductId);
+  return { release, catalog: await readJSON(url, 'Microsoft product catalog') };
+}
+
+export async function discoverPackage() {
+  const { release, catalog } = await loadCatalog();
+  return selectCatalogPackage(catalog, release.storeProductId);
+}
+
+export async function discoverWindowsPair() {
+  const { release, catalog } = await loadCatalog();
+  if (!/^\d+\.\d+\.\d+$/.test(release.releaseVersion) || !/^\d+(\.\d+){3}$/.test(release.buildVersion)) {
+    throw new Error('OpenAI version manifest: missing release or store version');
+  }
+  const windows = {};
+  for (const arch of ['x64', 'arm64']) {
+    windows[arch] = selectCatalogPackage(catalog, release.storeProductId, arch, release.buildVersion);
+  }
+  return { release, windows };
 }
 
 export async function resolveDownloadUrl(pkg) {
-  if (pkg.architecture !== 'x64' || !msixName.test(pkg.packageFullName) ||
-      !categoryIdFormat.test(pkg.categoryId)) throw new Error('Invalid Windows x64 package identity');
+  const match = msixName.exec(pkg.packageFullName);
+  if (!match || match[2] !== pkg.architecture || !categoryIdFormat.test(pkg.categoryId)) {
+    throw new Error('Invalid Windows package identity');
+  }
   return resolveStoreUrl(pkg.packageFullName, pkg.categoryId);
 }

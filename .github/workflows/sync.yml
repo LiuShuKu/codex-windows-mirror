@@ -1,4 +1,4 @@
-name: Sync official Codex for Windows x64
+name: Sync complete Codex desktop release
 on:
   workflow_dispatch:
   schedule:
@@ -8,13 +8,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: codex-windows-x64-release
+  group: codex-desktop-release
   cancel-in-progress: false
 
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 120
     permissions:
       contents: write
     steps:
@@ -24,9 +24,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Run regression tests
-        run: node --test
-      - name: Check official version and publish verified assets
-        run: node --use-system-ca --use-env-proxy scripts/sync.mjs publish
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pillow cryptography
+      - run: node --test
+      - run: python -m unittest discover -s tests -p 'test_*.py'
+      - name: Check official inventory and publish verified release
+        run: python scripts/sync_full.py
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}

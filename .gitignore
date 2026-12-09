@@ -3,3 +3,6 @@
 *.tmp
 .env
 node_modules/
+
+out/
+__pycache__/

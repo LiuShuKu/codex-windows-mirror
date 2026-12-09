@@ -41,6 +41,14 @@ test('reject incomplete or conflicting trusted metadata', () => {
     packageEntry('1.0.0.0', 'x64', { MaxDownloadSizeInBytes: 8193 })), productId), /conflicting/);
 });
 
+test('full-release selection binds each architecture to the announced Store version', () => {
+  const store = catalog(packageEntry('1.0.0.0'), packageEntry('1.0.0.0', 'arm64'),
+    packageEntry('2.0.0.0', 'arm64'));
+  assert.equal(selectCatalogPackage(store, productId, 'arm64', '1.0.0.0').packageFullName,
+    packageEntry('1.0.0.0', 'arm64').PackageFullName);
+  assert.throws(() => selectCatalogPackage(store, productId, 'x64', '2.0.0.0'), /not found/);
+});
+
 test('bind the FE3 update identity to the exact package, even when XML is escaped', () => {
   const name = packageEntry('1.0.0.0').PackageFullName;
   const block = (packageName, revision) => `<UpdateInfo><Xml>&lt;UpdateIdentity RevisionNumber=&quot;${revision}&quot; UpdateID=&quot;${categoryId}&quot; /&gt;&lt;App PackageMoniker=&quot;${packageName}&quot; /&gt;</Xml></UpdateInfo>`;
