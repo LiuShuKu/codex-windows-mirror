@@ -1,0 +1,32 @@
+name: Sync official Codex for Windows x64
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-windows-x64-release
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Run regression tests
+        run: node --test
+      - name: Check official version and publish verified assets
+        run: node --use-system-ca --use-env-proxy scripts/sync.mjs publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
